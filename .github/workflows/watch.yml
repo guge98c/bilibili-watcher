@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '0 0 * * *'
   workflow_dispatch:
+    inputs:
+      batch:
+        description: "批次：all 跑全部，0/1/2 指定某批，留空按日期自动轮转"
+        required: false
+        default: ""
 
 concurrency:
   group: bilibili-watcher
@@ -25,6 +30,7 @@ jobs:
           BILI_MID: ${{ secrets.BILI_MID }}
           BILI_COOKIE: ${{ secrets.BILI_COOKIE }}
           N8N_WEBHOOK_URL: ${{ secrets.N8N_WEBHOOK_URL }}
+          BILI_BATCH: ${{ inputs.batch }}
       - name: Commit state
         run: |
           git config user.name "github-actions[bot]"
