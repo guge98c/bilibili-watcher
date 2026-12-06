@@ -199,41 +199,47 @@ try {
   const state = loadState();
 
   // 第一轮：主循环
-  for (let i = 0; i < RUN_MIDS.length; i++) {
-    const mid = RUN_MIDS[i];
-    console.log(`\n[${i + 1}/${RUN_MIDS.length}] 处理 UID: ${mid}`);
+  // 单次处理一个 UP 主：成功返回 true，未取到返回 false
+  const handleMid = async (mid, state, imgKey, subKey, tag) => {
+    console.log(`\n${tag} 处理 UID: ${mid}`);
     const vlist = await fetchVideos(mid, imgKey, subKey);
     if (vlist === null) {
-      console.log(`  UID ${mid} 加入重试队列`);
-      failedMids.push(mid);
-    } else if (vlist.length > 0) {
-      const author = vlist[0].author;
-      console.log(`  获取到 ${vlist.length} 个视频，UP主: ${author}`);
-      console.log(`  最新: ${vlist[0].bvid} - ${vlist[0].title}`);
-
-      // 增量过滤
-      const stateEntry = state[mid] || null;
-      if (!stateEntry) console.log('  首次收录，仅记录水位线，不推送历史视频');
-      const newVideos = stateEntry ? filterNewVideos(vlist, stateEntry) : [];
-
-      if (newVideos.length > 0) {
-        console.log(`  其中 ${newVideos.length} 条是新视频`);
-        for (const v of newVideos) {
-          allVideos.push({ bvid: v.bvid, title: v.title, created: v.created, mid, author });
-        }
-      } else {
-        console.log(`  无新视频`);
-      }
-
-      // 更新水位线（无论是否新视频，都用当前最新一条记录水位）
-      state[mid] = {
-        bvid: vlist[0].bvid,
-        title: vlist[0].title,
-        created: vlist[0].created,
-        author: author,
-        updatedAt: new Date().toISOString(),
-      };
+      console.log(`  UID ${mid} 未取到，稍后重试`);
+      return false;
     }
+    if (vlist.length === 0) return true;
+
+    const author = vlist[0].author;
+    console.log(`  获取到 ${vlist.length} 个视频，UP主: ${author}`);
+    console.log(`  最新: ${vlist[0].bvid} - ${vlist[0].title}`);
+
+    const stateEntry = state[mid] || null;
+    if (!stateEntry) console.log('  首次收录，仅记录水位线，不推送历史视频');
+    const newVideos = stateEntry ? filterNewVideos(vlist, stateEntry) : [];
+
+    if (newVideos.length > 0) {
+      console.log(`  其中 ${newVideos.length} 条是新视频`);
+      for (const v of newVideos) {
+        allVideos.push({ bvid: v.bvid, title: v.title, created: v.created, mid, author });
+      }
+    } else {
+      console.log(`  无新视频`);
+    }
+
+    state[mid] = {
+      bvid: vlist[0].bvid,
+      title: vlist[0].title,
+      created: vlist[0].created,
+      author: author,
+      updatedAt: new Date().toISOString(),
+    };
+    return true;
+  };
+
+  // 第一轮：正常抓取
+  for (let i = 0; i < RUN_MIDS.length; i++) {
+    const ok = await handleMid(RUN_MIDS[i], state, imgKey, subKey, `[${i + 1}/${RUN_MIDS.length}]`);
+    if (!ok) failedMids.push(RUN_MIDS[i]);
 
     if (i < RUN_MIDS.length - 1) {
       const wait = randomDelay();
@@ -242,9 +248,17 @@ try {
     }
   }
 
-  // 失败的不当场二次重试：留到下一轮批次自然补抓
+  // 第二轮：只补失败的，每个最多再试一次，每次间隔 30 秒
   if (failedMids.length > 0) {
-    console.log(`\n本次未取到的 UID（下一轮批次会自动补抓）：${failedMids.join(', ')}`);
+    const retryList = failedMids.slice();
+    failedMids.length = 0;
+    console.log(`\n===== 重试阶段：${retryList.length} 个 UID =====`);
+    for (let j = 0; j < retryList.length; j++) {
+      console.log('  等待 30 秒后重试...');
+      await sleep(30000);
+      const ok = await handleMid(retryList[j], state, imgKey, subKey, `[重试 ${j + 1}/${retryList.length}]`);
+      if (!ok) failedMids.push(retryList[j]);
+    }
   }
   // 保存状态
   saveState(state);
