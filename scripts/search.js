@@ -29,6 +29,7 @@ const MIDS = [
   '473168952',
   '291403256',
   '486233584',
+  '479868140',
 ].map(s => s.trim()).filter(Boolean);
 
 const N8N_URL = 'https://ai.oobb.qzz.io/webhook/bilibili-watcher';
