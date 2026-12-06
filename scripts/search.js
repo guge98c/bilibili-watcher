@@ -33,7 +33,18 @@ const MIDS = [
 
 const N8N_URL = 'https://ai.oobb.qzz.io/webhook/bilibili-watcher';
 
-const COOKIE = 'buvid3=D3E23961-BFD5-5C64-DAF8-1371CDB8261780071infoc; buvid4=CE4467CA-4F93-3CEA-004A-9970DA36659082394-026060615-r4x7EIZOgb6tURYIJfBODg%3D%3D; SESSDATA=52b9eef3%2C1808210829%2Cc6792%2Aa1CjAvQB7oct43IwY1GAgUGaKQIG3GyMZHpLvV-muuwsVeKzExBbqG5Af7fYcAXXLCjlQSVllXV1d4am9uS2dUNUIteWtLTmR3U0pyNlJSYjhzUHFNZk5Md2drbkV5c3hfTFBiaGdxcU9CaFR0Rm05Z2Jmc3Q5aGxQVWp3WXZLQ093cVU0TVlyNXdnIIEC; bili_jct=cd3a8c61b44efb7508aaf5c9d8c4a8af; DedeUserID=3706993527228838; DedeUserID__ckMd5=a2669e4df0efa26f';
+const COOKIE = (process.env.BILI_COOKIE || '').trim();
+// ==== 分批：每天只跑其中一批，3 天覆盖全部 ====
+const TOTAL_BATCHES = 3;
+const BATCH_SIZE = Math.ceil(MIDS.length / TOTAL_BATCHES);
+const _now = new Date();
+const _doy = Math.floor((Date.UTC(_now.getUTCFullYear(), _now.getUTCMonth(), _now.getUTCDate()) - Date.UTC(_now.getUTCFullYear(), 0, 0)) / 86400000);
+const FORCED = (process.env.BILI_BATCH || '').trim();
+let batchIndex = _doy % TOTAL_BATCHES;
+if (FORCED === 'all') batchIndex = -1;
+else if (/^[0-2]$/.test(FORCED)) batchIndex = Number(FORCED);
+const RUN_MIDS = batchIndex === -1 ? MIDS : MIDS.slice(batchIndex * BATCH_SIZE, (batchIndex + 1) * BATCH_SIZE);
+console.log(`批次: ${batchIndex === -1 ? '全部' : (batchIndex + 1) + '/' + TOTAL_BATCHES}，本次 ${RUN_MIDS.length} 个 UP 主`);
 // =================================================================
 
 // ---------- 路径 ----------
@@ -179,18 +190,18 @@ const failedMids = [];
 
 try {
   validateCookie(COOKIE);
-  console.log(`共 ${MIDS.length} 个 UP 主`);
+  console.log(`共 ${RUN_MIDS.length} 个 UP 主`);
   await sleep(2000 + Math.random() * 2000);
 
-  const { imgKey, subKey } = await getWbiKeys(axios, buildHeaders(MIDS[0]));
+  const { imgKey, subKey } = await getWbiKeys(axios, buildHeaders(RUN_MIDS[0]));
   console.log('wbi keys 获取成功');
 
   const state = loadState();
 
   // 第一轮：主循环
-  for (let i = 0; i < MIDS.length; i++) {
-    const mid = MIDS[i];
-    console.log(`\n[${i + 1}/${MIDS.length}] 处理 UID: ${mid}`);
+  for (let i = 0; i < RUN_MIDS.length; i++) {
+    const mid = RUN_MIDS[i];
+    console.log(`\n[${i + 1}/${RUN_MIDS.length}] 处理 UID: ${mid}`);
     const vlist = await fetchVideos(mid, imgKey, subKey);
     if (vlist === null) {
       console.log(`  UID ${mid} 加入重试队列`);
@@ -202,7 +213,8 @@ try {
 
       // 增量过滤
       const stateEntry = state[mid] || null;
-      const newVideos = filterNewVideos(vlist, stateEntry);
+      if (!stateEntry) console.log('  首次收录，仅记录水位线，不推送历史视频');
+      const newVideos = stateEntry ? filterNewVideos(vlist, stateEntry) : [];
 
       if (newVideos.length > 0) {
         console.log(`  其中 ${newVideos.length} 条是新视频`);
@@ -223,46 +235,17 @@ try {
       };
     }
 
-    if (i < MIDS.length - 1) {
+    if (i < RUN_MIDS.length - 1) {
       const wait = randomDelay();
       console.log(`  等待 ${(wait / 1000).toFixed(0)} 秒切换下一个UP主...`);
       await sleep(wait);
     }
   }
 
-  // 第二轮：重试 -352 的 UID
+  // 失败的不当场二次重试：留到下一轮批次自然补抓
   if (failedMids.length > 0) {
-    console.log(`\n===== 开始重试 ${failedMids.length} 个失败 UID =====`);
-    for (const mid of failedMids) {
-      console.log(`重试 UID: ${mid}`);
-      await sleep(randomDelay() + 5000);
-      const vlist = await fetchVideos(mid, imgKey, subKey, 1);
-      if (vlist && vlist.length > 0) {
-        const author = vlist[0].author;
-        console.log(`  重试成功，获取到 ${vlist.length} 个视频`);
-
-        const stateEntry = state[mid] || null;
-        const newVideos = filterNewVideos(vlist, stateEntry);
-        if (newVideos.length > 0) {
-          console.log(`  其中 ${newVideos.length} 条是新视频`);
-          for (const v of newVideos) {
-            allVideos.push({ bvid: v.bvid, title: v.title, created: v.created, mid, author });
-          }
-        }
-        // 重试成功也更新水位线
-        state[mid] = {
-          bvid: vlist[0].bvid,
-          title: vlist[0].title,
-          created: vlist[0].created,
-          author: author,
-          updatedAt: new Date().toISOString(),
-        };
-      } else {
-        console.log(`  重试仍失败，跳过`);
-      }
-    }
+    console.log(`\n本次未取到的 UID（下一轮批次会自动补抓）：${failedMids.join(', ')}`);
   }
-
   // 保存状态
   saveState(state);
 
@@ -281,7 +264,7 @@ try {
   }
 
   // 提交状态到仓库（Git 记忆闭环）
-  commitState();
+  // 状态统一由 workflow 的 Commit state 步骤提交，脚本内不再 commit
 
 } catch (err) {
   console.error('===== 执行失败 =====');
