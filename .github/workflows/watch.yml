@@ -31,6 +31,7 @@ jobs:
           BILI_COOKIE: ${{ secrets.BILI_COOKIE }}
           N8N_WEBHOOK_URL: ${{ secrets.N8N_WEBHOOK_URL }}
           BILI_BATCH: ${{ inputs.batch }}
+          N8N_API_KEY: ${{ secrets.N8N_API_KEY }}
       - name: Commit state
         run: |
           git config user.name "github-actions[bot]"
