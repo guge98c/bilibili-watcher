@@ -2,8 +2,12 @@ name: Bilibili Watcher
 
 on:
   schedule:
-    - cron: '0 0 */3 * *'
+    - cron: '0 0 * * *'
   workflow_dispatch:
+
+concurrency:
+  group: bilibili-watcher
+  cancel-in-progress: false
 
 jobs:
   fetch:
