@@ -32,6 +32,9 @@ const MIDS = [
 ].map(s => s.trim()).filter(Boolean);
 
 const N8N_URL = 'https://ai.oobb.qzz.io/webhook/bilibili-watcher';
+const N8N_BASE = 'https://ai.oobb.qzz.io';
+const N8N_CRED_ID = 'dhJAaFXtlwBcu1YJ';
+const N8N_API_KEY = (process.env.N8N_API_KEY || '').trim();
 
 const COOKIE = (process.env.BILI_COOKIE || '').trim();
 // ==== 分批：每天只跑其中一批，3 天覆盖全部 ====
@@ -59,6 +62,51 @@ function validateCookie(cookie) {
     console.error('===== Cookie 缺少关键字段 =====');
     console.error('缺少:', missing.join(', '));
     process.exit(1);
+  }
+}
+
+// ---------- 登录自检：cookie 失效就红叉，不要静默空跑 ----------
+async function assertLogin() {
+  try {
+    const res = await axios.get('https://api.bilibili.com/x/web-interface/nav', {
+      headers: {
+        'Cookie': COOKIE,
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
+        'Referer': 'https://www.bilibili.com/',
+      },
+      timeout: 20000,
+    });
+    const d = (res.data && res.data.data) || {};
+    if (d.isLogin !== true) {
+      console.error('===== Cookie 未登录 =====');
+      console.error('B站返回 isLogin=false，字幕接口会一律返回空。请在仓库 secret 里更新 BILI_COOKIE。');
+      process.exit(1);
+    }
+    console.log(`登录自检通过: ${d.uname} (mid=${d.mid})`);
+  } catch (e) {
+    console.error('登录自检请求失败:', e.message);
+    process.exit(1);
+  }
+}
+
+// ---------- 把同一个 cookie 同步给 n8n ----------
+async function syncCookieToN8n() {
+  if (!N8N_API_KEY) {
+    console.log('未配置 N8N_API_KEY，跳过 n8n 凭据同步');
+    return;
+  }
+  try {
+    await axios.patch(`${N8N_BASE}/api/v1/credentials/${N8N_CRED_ID}`, {
+      type: 'httpHeaderAuth',
+      name: 'B站字幕Cookie',
+      data: { name: 'Cookie', value: COOKIE },
+    }, {
+      headers: { 'X-N8N-API-KEY': N8N_API_KEY, 'Content-Type': 'application/json' },
+      timeout: 20000,
+    });
+    console.log('n8n 凭据已同步为当前 cookie');
+  } catch (e) {
+    console.log('n8n 凭据同步失败（不影响抓取）:', e.message);
   }
 }
 
@@ -190,6 +238,8 @@ const failedMids = [];
 
 try {
   validateCookie(COOKIE);
+  await assertLogin();
+  await syncCookieToN8n();
   console.log(`共 ${RUN_MIDS.length} 个 UP 主`);
   await sleep(2000 + Math.random() * 2000);
 
